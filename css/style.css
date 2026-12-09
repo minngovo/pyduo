@@ -234,3 +234,11 @@ pre.code {
   .node-wrap { transform: translateX(calc(var(--x, 0) * 36px)); }
   .result-stats strong { font-size: 18px; }
 }
+
+/* 챕터 건너뛰기 테스트 */
+.jump-btn { display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; padding: 8px 14px; border: 2px solid rgba(255,255,255,.75); border-radius: 999px; background: rgba(255,255,255,.18); color: #fff; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+.jump-btn:hover { background: rgba(255,255,255,.3); }
+.jump-btn svg { width: 16px; height: 16px; }
+.jump-badge { display: inline-block; margin-top: 10px; padding: 4px 10px; border-radius: 999px; background: rgba(255,255,255,.25); font-size: 13px; font-weight: 700; }
+.jump-rules { margin: 12px 0 0; font-size: 15px; font-weight: 400; }
+.result .footer .btn.text { margin-top: 6px; }

@@ -19,6 +19,7 @@
       lastGoalDate: null,
       today: { date: todayStr(), count: 0 },
       completed: {},   // { "1-1": { stars, date } }
+      openedChapters: {}, // 건너뛰기 테스트로 연 챕터 { "5": "2026-12-09" }
       wrong: []        // [{ key, lessonId, step, date }]
     };
   }
@@ -66,7 +67,7 @@
     }).join("");
   }
   const KW = /^(if|elif|else|for|while|in|def|return|break|continue|and|or|not|True|False|None|import|from|as|pass)$/;
-  const BI = /^(print|input|int|float|str|bool|type|len|range|list|tuple)$/;
+  const BI = /^(print|input|int|float|str|bool|type|len|range|list|tuple|sum|max|min)$/;
   function highlight(code) {
     const re = /(#[^\n]*)|("[^"\n]*"?|'[^'\n]*'?)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_]\w*)/g;
     let out = "", last = 0, m;
@@ -96,8 +97,15 @@
   function isUnlocked(id) {
     const list = allLessons();
     const i = list.findIndex(x => x.lesson.id === id);
-    return i === 0 || (i > 0 && !!state.completed[list[i - 1].lesson.id]);
+    if (i < 0) return false;
+    if (i === 0 || !!state.completed[list[i - 1].lesson.id]) return true;
+    // 건너뛰기 테스트로 연 챕터는 첫 레슨이 열리고, 그 뒤로는 순서대로 열려요
+    return !!state.openedChapters[list[i].chapter.id] && list[i].chapter.lessons[0].id === id;
   }
+  function chapterDone(ch) { return ch.lessons.every(ls => state.completed[ls.id]); }
+  // 이 챕터로 건너뛸 때 풀어야 하는 챕터들: 앞 챕터 중 아직 다 끝내지 않은 챕터
+  function jumpChapters(ch) { return CHAPTERS.filter(c => c.id < ch.id && c.keyTest && !chapterDone(c)); }
+  function canJump(ch) { return ch.lessons.length > 0 && !isUnlocked(ch.lessons[0].id) && jumpChapters(ch).length > 0; }
   function normalize(s) { return String(s).trim().replace(/\s+/g, " "); }
 
   const MASCOT = '<svg class="mascot" viewBox="0 0 120 120" aria-hidden="true">' +
@@ -197,7 +205,9 @@
 
     CHAPTERS.forEach(ch => {
       html += '<section class="chapter c-' + ch.color + '">' +
-        '<div class="chapter-head"><span class="ch-num">' + ch.id + '챕터</span><h2>' + esc(ch.title) + '</h2><p>' + esc(ch.desc) + '</p></div>';
+        '<div class="chapter-head"><span class="ch-num">' + ch.id + '챕터</span><h2>' + esc(ch.title) + '</h2><p>' + esc(ch.desc) + '</p>' +
+        (canJump(ch) ? '<button class="jump-btn" data-act="jump" data-ch="' + ch.id + '">' + ICON.bolt + '이 챕터로 건너뛰기</button>' : "") +
+        (state.openedChapters[ch.id] && !chapterDone(ch) ? '<span class="jump-badge">테스트로 연 챕터</span>' : "") + '</div>';
       if (!ch.lessons.length) {
         html += '<div class="path"><div class="node-wrap"><button class="node locked" disabled>' + ICON.lock + '</button><span class="node-label">준비 중</span></div></div>';
       } else {
@@ -241,6 +251,17 @@
     renderStep();
   }
 
+  /* ---------- 챕터 건너뛰기 테스트 ---------- */
+  function startJump(chId) {
+    const ch = CHAPTERS.find(c => c.id === +chId);
+    if (!ch || !canJump(ch)) return;
+    const tests = jumpChapters(ch);
+    const steps = [{ s: { type: "jumpintro", target: ch, count: tests.length } }]
+      .concat(tests.map(c => ({ s: c.keyTest, chapterId: c.id, label: c.id + "챕터 핵심 · " + c.title })));
+    run = { mode: "jump", targetId: ch.id, title: ch.id + "챕터 건너뛰기 테스트", steps, i: 0, correct: 0, total: 0, xp: 0, missed: [], ui: null };
+    renderStep();
+  }
+
   function stageLabel(stage) {
     return { recall: "지난 내용 떠올리기", check: "개념 확인 문제", apply: "응용 문제" }[stage] || "문제";
   }
@@ -252,7 +273,13 @@
     run.ui = { selected: null, order: [], pool: null, checked: false };
     let body = "", footer = '<button class="btn primary block" data-act="continue">계속</button>';
 
-    if (s.type === "intro") {
+    if (s.type === "jumpintro") {
+      body = '<div class="intro">' + MASCOT + '<div class="bubble">' + esc(s.target.id + "챕터 " + s.target.title) + '부터 시작하고 싶나요? 앞 챕터의 핵심 문제를 풀어서 실력을 보여 주세요.</div></div>' +
+        '<div class="card goal-card"><span class="tag">건너뛰기 테스트</span><p>아직 다 끝내지 않은 앞 챕터마다 핵심 문제가 하나씩, 모두 ' + s.count + '문제가 나와요.</p>' +
+        '<ul class="points jump-rules"><li><strong>모두 맞혀야</strong> ' + s.target.id + '챕터가 열려요.</li>' +
+        '<li>통과해도 앞 챕터는 완료로 처리되지 않고 잠긴 채로 남아요. 나중에 순서대로 배울 수 있어요.</li></ul></div>';
+      footer = '<button class="btn primary block" data-act="continue">테스트 시작</button>';
+    } else if (s.type === "intro") {
       body = '<div class="intro">' + MASCOT + '<div class="bubble">' + rich(s.hook) + '</div></div>' +
         '<div class="card goal-card"><span class="tag">학습 목표</span><p>이번 레슨에서는 ' + rich(s.goal) + '</p></div>';
     } else if (s.type === "concept") {
@@ -261,7 +288,7 @@
     } else if (s.type === "example") {
       body = '<span class="tag">예제</span><p class="lead">' + rich(s.text) + '</p>' + codeBlock(s.code) +
         (s.output ? '<div class="output' + (s.error ? " error" : "") + '"><span>실행 결과</span><pre>' + esc(s.output) + '</pre></div>' : "") +
-        '<button class="btn ghost small-btn" data-act="colab" data-code="' + esc(s.code) + '">코랩에서 직접 해 보기</button>';
+        '<button class="btn ghost small-btn" data-act="colab" data-code="' + esc(s.colab || s.code) + '">코랩에서 직접 해 보기</button>';
     } else if (s.type === "summary") {
       body = '<div class="intro">' + MASCOT + '<div class="bubble"><span class="tag">오늘의 요약</span><p>' + rich(s.text) + '</p></div></div>';
       footer = '<button class="btn primary block" data-act="continue">레슨 완료</button>';
@@ -281,7 +308,8 @@
   }
 
   function renderQuiz(s) {
-    let h = '<span class="tag">' + (run.mode === "review" ? "다시 풀기" : stageLabel(s.stage)) + '</span>' +
+    const label = run.mode === "review" ? "다시 풀기" : run.mode === "jump" ? run.steps[run.i].label : stageLabel(s.stage);
+    let h = '<span class="tag">' + esc(label) + '</span>' +
       '<h2 class="question">' + rich(s.question) + '</h2>' + (s.code ? codeBlock(s.code) : "");
     if (s.kind === "ox") {
       h += '<div class="ox"><button class="ox-btn" data-pick="true"><span class="o">O</span>맞아요</button>' +
@@ -358,7 +386,11 @@
     ui.checked = true;
     run.total++;
     const key = item.lessonId + "#" + item.idx;
-    if (ok) {
+    if (run.mode === "jump") {
+      // 건너뛰기 테스트는 오답노트와 XP에 반영하지 않아요
+      if (ok) run.correct++;
+      else run.missed.push(item.chapterId);
+    } else if (ok) {
       run.correct++;
       run.xp += XP_PER_CORRECT;
       if (run.mode === "review") state.wrong = state.wrong.filter(w => w.key !== key);
@@ -388,7 +420,7 @@
     footer.innerHTML = '<div class="fb-text"><strong>' + (ok ? "정답이에요!" : "아쉬워요") + '</strong>' +
       (ok ? "" : '<p class="answer-line">정답: <code>' + esc(correctText(s)) + '</code></p>') +
       '<p>' + rich(s.explanation) + '</p>' +
-      (ok ? "" : '<p class="muted small">이 문제는 오답노트에 저장했어요.</p>') + '</div>' +
+      (ok || run.mode === "jump" ? "" : '<p class="muted small">이 문제는 오답노트에 저장했어요.</p>') + '</div>' +
       '<button class="btn ' + (ok ? "primary" : "danger") + ' block" data-act="continue" id="cont-btn">계속</button>';
     document.getElementById("cont-btn").focus();
   }
@@ -418,8 +450,31 @@
         state.bestStreak = Math.max(state.bestStreak, state.streak);
       }
     }
+    if (run.mode === "jump" && run.total > 0 && run.correct === run.total) state.openedChapters[run.targetId] = todayStr();
     save();
-    renderResult(goalJustDone);
+    if (run.mode === "jump") renderJumpResult();
+    else renderResult(goalJustDone);
+  }
+
+  function renderJumpResult() {
+    const passed = run.correct === run.total;
+    const target = CHAPTERS.find(c => c.id === run.targetId);
+    const missed = run.missed.map(id => CHAPTERS.find(c => c.id === id));
+    app.innerHTML = '<div class="screen result">' +
+      '<div class="result-body">' + MASCOT +
+      '<h1>' + (passed ? "테스트 통과!" : "아쉽게 통과하지 못했어요") + '</h1>' +
+      '<p class="lead">' + run.total + '문제 중 ' + run.correct + '문제를 맞혔어요.</p>' +
+      (passed
+        ? '<div class="card celebrate">' + target.id + '챕터(' + esc(target.title) + ')가 열렸어요! 앞 챕터는 잠긴 채로 남아 있으니 나중에 차근차근 배워도 좋아요.</div>'
+        : '<div class="card"><p><strong>다시 보면 좋은 챕터</strong></p><ul class="points">' +
+          missed.map(c => '<li>' + c.id + '챕터 ' + esc(c.title) + '</li>').join("") +
+          '</ul><p class="muted small">모두 맞히면 ' + target.id + '챕터가 열려요. 언제든 다시 도전할 수 있어요.</p></div>') +
+      '</div><div class="footer">' +
+      (passed
+        ? '<button class="btn primary block" data-act="lesson" data-id="' + target.lessons[0].id + '">' + target.lessons[0].id + ' 바로 시작하기</button>' +
+          '<button class="btn text block" data-act="home">홈으로</button>'
+        : '<button class="btn primary block" data-act="home">홈으로</button>') +
+      '</div></div>';
   }
 
   function renderResult(goalJustDone) {
@@ -437,7 +492,7 @@
       '<div class="rs fire"><span>연속 학습</span><strong>' + ICON.fire + state.streak + '일</strong></div></div>' +
       (goalJustDone ? '<div class="card celebrate">오늘 목표 달성! 스트릭이 ' + state.streak + '일이 되었어요.</div>' : "") +
       (run.mode === "lesson" && run.correct < run.total ? '<p class="muted small">틀린 문제는 오답노트에 저장했어요. 내일 홈 화면에서 다시 풀어 봐요.</p>' : "") +
-      (example ? '<button class="btn ghost block" data-act="colab" data-code="' + esc(example.code) + '">예제 코드를 코랩에서 직접 해 보기</button>' : "") +
+      (example ? '<button class="btn ghost block" data-act="colab" data-code="' + esc(example.colab || example.code) + '">예제 코드를 코랩에서 직접 해 보기</button>' : "") +
       '</div><div class="footer"><button class="btn primary block" data-act="home">홈으로</button></div></div>';
   }
 
@@ -516,6 +571,7 @@
     else if (act === "install") { e.preventDefault(); openInstall(); }
     else if (act === "lesson") startLesson(el.dataset.id);
     else if (act === "review") startReview();
+    else if (act === "jump") startJump(el.dataset.ch);
     else if (act === "check") checkAnswer();
     else if (act === "continue") nextStep();
     else if (act === "quit") { run = null; renderHome(); }
